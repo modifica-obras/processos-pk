@@ -1303,9 +1303,9 @@ async function lerModifica(pedir){const a=await arquivo(pedir);if(!a){MOD.ok=fal
  try{const f=await lerBlobDe(a,DB.config.dadosModifica);const d=JSON.parse(await f.text());if(!d||!Array.isArray(d.obras))throw new Error('formato inesperado');MOD.dados=d;MOD.ok=true;MOD.lidoEm=new Date();return true;}
  catch(e){console.warn('MODIFICA:',e);MOD.ok=false;MOD.dados=null;return false;}}
 function exportarPartilhados(){const cli=id=>{const e=entPorId(id);return e?{nome:e.nome,nif:e.nif||'',morada:[e.morada1,e.morada2,e.localidade].filter(Boolean).join(', '),email:e.email||'',telefone:e.telefone||''}:null;};
- return{formato:'processos-partilhados',versao:1,origem:'PROCESSO K',geradoEm:new Date().toISOString(),
+ return{formato:'processos-partilhados',versao:2,origem:'PROCESSO K',geradoEm:new Date().toISOString(),
   processos:DB.processos.map(p=>{const ph=phAdjudicada(p);const r=resumoProc(p);return{numero:p.numero,designacao:p.designacao||'',estado:p.estado||'',local:p.local||'',camara:p.camara||'',procCamara:p.procCamara||'',tipoProc:p.tipoProc||'',
-   dataAbertura:p.dataAbertura||'',pasta:pastaDoProc(p).replace(/\//g,'\\'),cliente:cli(p.clienteId),requerente:p.requerenteId?cli(p.requerenteId):null,faturacao:p.faturacaoId?cli(p.faturacaoId):null,proposta:ph?{ref:ph.ref,data:ph.data,valor:totalComDesconto(ph)}:null,honorariosCobrados:r.cobradoHon};}),
+   dataAbertura:p.dataAbertura||'',pasta:pastaDoProc(p).replace(/\//g,'\\'),cliente:cli(p.clienteId),requerente:cli(reqId(p)),requerenteIgual:!p.requerenteId,faturacao:cli(fatId(p)),faturacaoIgual:!p.faturacaoId,proposta:ph?{ref:ph.ref,data:ph.data,valor:totalComDesconto(ph)}:null,honorariosCobrados:r.cobradoHon};}),
   clientes:clientes().map(e=>cli(e.id)).concat(DB.entidades.filter(e=>e.tipo!=='Cliente'&&DB.processos.some(p=>p.requerenteId===e.id||p.faturacaoId===e.id)).map(e=>cli(e.id)))};}
 function tpModifica(p){if(!arqHandle)return`<div class="card"><p>Ligue a pasta <b>PK_MODIFICA</b> em <a onclick="ir('config')">Configurações</a> para ver aqui as obras e orçamentos da MODIFICA deste processo.</p></div>`;
  if(!MOD.ok)return`<div class="card"><p>Não consegui ler os dados da MODIFICA em <code>${esc(DB.config.dadosModifica.replace(/\//g,'\\'))}</code>. <a onclick="lerModifica(true).then(()=>render())">Tentar outra vez</a></p></div>`;
