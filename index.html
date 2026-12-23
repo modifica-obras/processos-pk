@@ -1940,7 +1940,7 @@ let _filaCor=Promise.resolve();
 function editarCor(fn){fn(CORD.ed);_filaCor=_filaCor.then(async()=>{if(!corDados())return;const d=Object.assign({formato:'corolarios-edicoes',versao:1,processos:{},estados:{}},await lerJsonDados('corolarios_edicoes.json'));fn(d);await gravarJsonDados('corolarios_edicoes.json',d);CORD.ed=d;}).catch(e=>alert('Não consegui gravar: '+e.message));return _filaCor;}
 const edMov=(d,pk,id)=>{const p=d.processos[pk]||(d.processos[pk]={});return p[id]||(p[id]={});};
 /* movimentos de um processo: varrimento + correções + os acrescentados à mão */
-function movimentos(pk,comOcultos){const a=(CORD.auto.processos[pk]||{}).movimentos||[];const e=CORD.ed.processos[pk]||{};
+function movsCor(pk,comOcultos){const a=(CORD.auto.processos[pk]||{}).movimentos||[];const e=CORD.ed.processos[pk]||{};
  const l=a.map(m=>({...m,...(e[m.id]||{}),confirmar:e[m.id]&&e[m.id].visto?[]:m.confirmar||[]}));
  Object.entries(e).forEach(([id,x])=>{if(x.manual)l.push({id,outros:[],confirmar:[],...x});});
  return l.filter(m=>comOcultos||!m.oculto).sort((x,y)=>(x.data||'9999').localeCompare(y.data||'9999'));}
@@ -1948,14 +1948,14 @@ const respostaDe=m=>m.resposta!=null&&m.resposta!==''?m.resposta:'';
 const respostaVista=m=>respostaDe(m)||m.sug||'';
 function listaPKs(){const s=new Map();DB.processos.forEach(p=>s.set(p.numero,p));Object.keys(CORD.auto.processos).forEach(k=>{if(!s.has(k))s.set(k,null);});
  return[...s.keys()].filter(k=>/^PK\d/.test(k)).sort((a,b)=>numPK(b)-numPK(a)||a.localeCompare(b));}
-function resumoPK(pk){const m=movimentos(pk);const r=m.map(respostaVista);return{n:m.length,ult:m.length?m[m.length-1].data:'',req:r.filter(x=>x==='pendente-requerente').length,ent:r.filter(x=>x==='pendente-entidade').length,
+function resumoPK(pk){const m=movsCor(pk);const r=m.map(respostaVista);return{n:m.length,ult:m.length?m[m.length-1].data:'',req:r.filter(x=>x==='pendente-requerente').length,ent:r.filter(x=>x==='pendente-entidade').length,
   estado:CORD.ed.estados[pk]||'',pasta:(CORD.auto.processos[pk]||{}).pasta||''};}
 
 /* ---------- lista de processos ---------- */
 function vConsulta(){if(!CORD.auto){carregarCorolarios().then(render).catch(e=>{CORD.auto={processos:{}};CORD.ed={processos:{},estados:{}};render();alert('Não consegui ler os corolários: '+e.message);});return'<h1>Consulta de processos</h1><p class="sub">A carregar…</p>';}
  if(CORD.pk)return vCorProc(CORD.pk);
  const q=normTxt(CORD.q);const linhas=listaPKs().map(pk=>{const p=procPorNum(pk);return{pk,p,r:resumoPK(pk),nome:p?[p.designacao,nomeEnt(p.clienteId)||p.clienteNome,p.local].filter(Boolean).join(' · '):''};})
-  .filter(x=>{const f=CORD.filtro;if(q&&!normTxt(x.pk+' '+x.nome+' '+movimentos(x.pk).map(m=>m.ref+' '+m.procCamara).join(' ')).includes(q))return false;
+  .filter(x=>{const f=CORD.filtro;if(q&&!normTxt(x.pk+' '+x.nome+' '+movsCor(x.pk).map(m=>m.ref+' '+m.procCamara).join(' ')).includes(q))return false;
    if(f==='todos')return true;if(f==='docs')return x.r.n>0;if(f==='pendentes')return x.r.req+x.r.ent>0;if(f==='ativos')return x.p&&x.p.ativo!=='Não';return x.r.estado===f;});
  const max=150;
  return`<h1>Consulta de processos</h1><div class="card"><div class="card-h"><div class="filtros" style="margin:0"><label>Procurar (PK, cliente, local, ofício…)<input value="${esc(CORD.q)}" onchange="CORD.q=this.value;render()"></label>
@@ -1974,7 +1974,7 @@ function docDe(cam){cam=String(cam||'');const nome=cam.split('/').pop();const f=
 function linksFich(cam){const d=docDe(cam);DOCS_UI[d.id]=d;return`<a onclick="abrirFich('${d.id}')" title="${esc(d.nome)}">Abrir</a> · <a onclick="abrirDocumento(DOCS_UI['${d.id}'],false)">Descarregar</a>`;}
 /* na internet abre no OneDrive; no PC abre o ficheiro */
 async function abrirFich(id){const d=DOCS_UI[id];if(NUVEM){const cam=d.ficheiro.startsWith('arq:')?'PK_MODIFICA/'+d.ficheiro.slice(4):d.ficheiro.slice(3);try{const m=await BK.meta(cam,true);if(m&&m.webUrl){window.open(m.webUrl,'_blank');return;}}catch(e){}}abrirDocumento(d,false);}
-function vCorProc(pk){const p=procPorNum(pk);const todos=movimentos(pk);const r=resumoPK(pk);let l=todos;if(CORD.soPend)l=l.filter(m=>/^pendente/.test(respostaVista(m)));
+function vCorProc(pk){const p=procPorNum(pk);const todos=movsCor(pk);const r=resumoPK(pk);let l=todos;if(CORD.soPend)l=l.filter(m=>/^pendente/.test(respostaVista(m)));
  const pc=[...new Set(todos.map(m=>m.procCamara).filter(Boolean))];if(p&&p.procCamara&&!pc.includes(p.procCamara))pc.unshift(p.procCamara);
  const varr=(CORD.auto.processos[pk]||{}).varridoEm;
  return`<p><a onclick="CORD.pk=null;render()">← todos os processos</a></p><div class="obra-h"><div><h1>Corolário Processual ${pk}</h1><div class="sub">${esc(p?[p.designacao,nomeEnt(p.clienteId)||p.clienteNome,p.local].filter(Boolean).join(' · '):'')}${pc.length?'<br>Processo camarário: '+esc(pc.join(' · ')):''}</div></div>
@@ -1991,7 +1991,7 @@ function linhaMov(pk,m){const v=respostaVista(m),sug=!respostaDe(m)&&m.sug;
  <label>Resposta: <select class="${/^pendente/.test(v)?'pend':''}" onchange="respostaMov('${pk}','${m.id}',this.value)">${RESPOSTAS.map(([k,t])=>`<option value="${k}" ${v===k?'selected':''}>${t}${sug&&k===m.sug?' (sugestão)':''}</option>`).join('')}</select></label></div></div>`;}
 function respostaMov(pk,id,v){editarCor(d=>{edMov(d,pk,id).resposta=v;});render();}
 function estadoCamarario(pk,v){editarCor(d=>{d.estados[pk]=v;});render();}
-function formMov(pk,id){const m=id?movimentos(pk,true).find(x=>x.id===id):null;
+function formMov(pk,id){const m=id?movsCor(pk,true).find(x=>x.id===id):null;
  modal({titulo:m?'Corrigir movimento':'Novo movimento',largura:640,textoOk:'Guardar',valores:m?{...m,oculto:m.oculto?'1':''}:{data:hoje(),sentido:'apresentado',entidade:'CM Gondomar',oculto:''},campos:[
   {k:'data',label:'Data de emissão / entrada',tipo:'date'},{k:'sentido',label:'Recebido ou apresentado',tipo:'select',opcoes:[['recebido','Recebido'],['apresentado','Apresentado']]},
   {k:'tipo',label:'Tipo',lista:['Ofício','Requerimento','Resposta','Parecer técnico','Email','Notificação','Certidão','Alvará','Comprovativo de entrega']},{k:'ref',label:'Número / referência'},
@@ -2044,7 +2044,7 @@ function varrerTodos(){const l=listaPKs().filter(pk=>{const p=procPorNum(pk);ret
  if(confirm('Vou ver as pastas de '+l.length+' processos e ler só os documentos novos. Demora alguns minutos e a aplicação tem de ficar aberta. Começar?'))varrer(l);}
 
 /* ---------- imprimir e Word, no formato dos corolários do Ricardo ---------- */
-function textoCor(pk){return movimentos(pk).map(m=>{const v=respostaVista(m);return{titulo:`${m.data?fmtData(m.data):'Sem data'} – ${[m.ref||m.tipo,m.entidade].filter(Boolean).join(' · ')}`,
+function textoCor(pk){return movsCor(pk).map(m=>{const v=respostaVista(m);return{titulo:`${m.data?fmtData(m.data):'Sem data'} – ${[m.ref||m.tipo,m.entidade].filter(Boolean).join(' · ')}`,
   texto:`${m.sentido==='apresentado'?'Apresentado: ':'Recebido: '}${m.teor||''}`,pend:v==='pendente-requerente'?'(Falta responder: requerente)':v==='pendente-entidade'?'(Aguarda resposta da entidade)':''};});}
 function imprimirCor(pk){const e=CORD.ed.estados[pk];mostrarImpressao(`<h2 style="text-align:center">COROLÁRIO PROCESSUAL<br>${pk}</h2>${e?'<p>Processo camarário: '+esc(e)+'</p>':''}${textoCor(pk).map(x=>`<p><b>${esc(x.titulo)}</b><br>${esc(x.texto)}${x.pend?'<br><i>'+x.pend+'</i>':''}</p>`).join('')}`,'Corolário Processual '+pk);}
 async function wordCor(pk){const x=s=>String(s).replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));const par=(t,o='')=>`<w:p>${o.includes('c')?'<w:pPr><w:jc w:val="center"/></w:pPr>':''}<w:r><w:rPr>${o.includes('b')?'<w:b/>':''}${o.includes('i')?'<w:i/>':''}</w:rPr><w:t xml:space="preserve">${x(t)}</w:t></w:r></w:p>`;
