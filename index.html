@@ -3001,6 +3001,56 @@ function aguardarParecer(id){const t=tarefaPorId(id);modal({titulo:'Aguarda pare
 function parecerRecebido(tid,aid){const t=tarefaPorId(tid),a=(t.aguarda||[]).find(x=>x.id===aid);if(!a||!confirm('O parecer de '+a.ent+' já chegou?'))return;a.recebido=hoje();persistir();render();}
 const contaCores=l=>{const p=l.filter(soAguarda).length;return`<span class="badge t-nos">${l.length-p} dependem de nós</span> <span class="badge t-par">${p} aguardam parecer</span>`;};
 
+/* =========================================================
+   Proposta adjudicada: associar a um processo que já existe ou abrir um novo (v1.31, pedido do Ricardo de 30/12/2026)
+   - A aplicação sugere e explica porquê; é ele que confirma o processo ou a referência nova.
+   - ph.complementar=true: aditamento à proposta base do processo; os honorários do processo somam as duas, discriminadas.
+   - p.abertura={em,phId}: mostra no Resumo o que falta na abertura (pasta, tarefa, ficha do cliente) até ficar completa ou ser dispensada.
+   ========================================================= */
+const phsAdj=p=>{const b=phAdjudicada(p);return b?[b,...DB.propostas.filter(x=>x!==b&&x.processoId===p.id&&x.estado==='Adjudicada'&&x.complementar)]:[];};
+const fichaPH=ph=>({ref:(procPorId(ph.processoId)||{}).numero||(String(ph.ref||'').match(/PK\d+/i)||[''])[0],nif:(entPorId(ph.clienteId)||{}).nif,nome:(ph.cli&&ph.cli.nome)||nomeEnt(ph.clienteId),texto:[ph.titulo,...(ph.assunto||[])].join(' '),morada:/«morada/.test(ph.intro||'')?'':ph.intro,valor:0});
+const fichaProc=p=>({ref:p.numero,nif:(entPorId(p.clienteId)||{}).nif,nome:nomeEnt(p.clienteId)||p.clienteNome,texto:p.designacao,morada:p.local,valor:0});
+function janelaAdj(titulo,html){fecharModal();document.body.insertAdjacentHTML('beforeend',`<div class="ov" id="ov"><div class="modal" style="width:760px"><h2>${esc(titulo)}</h2><div id="assC">${html}</div><div class="mbtns"><span style="flex:1"></span><button type="button" class="btn sec" id="mCancel" onclick="fecharModal()">Fechar</button></div></div></div>`);}
+async function adjudicarPH(){const ph=state.phEd;if(!ph)return;const F=faltasPH(ph).filter(x=>!/^texto/.test(x));if(!guardarPH(true))return;
+ /* ler agora o que existe, para a referência sugerida não repetir uma pasta ou uma ref.ª usada na MODIFICA */
+ const [ps,md]=await Promise.all([lerPastasProcessos(),lerModifica(false)]);const falhou=[ps?'':'a pasta PROCESSOS',md?'':'os dados da MODIFICA'].filter(Boolean);
+ const f=fichaPH(ph),lig=procPorId(ph.processoId);let S=ASSOC.ordenar(f,DB.processos.filter(p=>p!==lig),fichaProc,20).slice(0,6);if(lig)S.unshift({x:lig,p:100,r:['já é o processo desta proposta']});
+ const ab=S.filter(k=>!morto(k.x)&&!inat(k.x)).length,n=proximoPK();
+ const linha=k=>`<div class="ass"><div><b>${esc(k.x.numero)} · ${esc(k.x.designacao||'')}</b><div class="sub">${esc(nomeEnt(k.x.clienteId)||k.x.clienteNome||'sem cliente')} · ${esc(k.x.estado||'')}${morto(k.x)?' · Arquivo Morto':''}${inat(k.x)?' · desativado':''}<br>${ASSOC.certeza(k.p)}: ${esc(k.r.join(', '))}</div></div><button type="button" class="btn" onclick="adjEscolher('${k.x.id}')">Associar</button></div>`;
+ janelaAdj('Adjudicada · '+ph.ref,`<p>${esc(ph.titulo||'')} · ${esc(f.nome||'')} · <b>${fmtE(totalComDesconto(ph))}</b> sem IVA</p>${F.length?`<div class="aviso"><b>Ainda falta na proposta:</b> ${F.map(esc).join(', ')}. Pode adjudicar na mesma e completar depois.</div>`:''}
+ <h3>${S.length?'Processos que já existem e podem ser este':'Associar a um processo que já existe'}</h3><p class="sub">Verifiquei ${DB.processos.length} processos: ${S.length?S.length+' parecido(s), '+ab+' em curso.':'nenhum parece ser o desta proposta.'}</p>${S.map(linha).join('')}
+ <div class="ass-q"><input id="ajP" list="ajPL" placeholder="outro processo: escreva PKXXX"><datalist id="ajPL">${DB.processos.map(p=>`<option value="${esc(p.numero)}">${esc(p.designacao||'')}</option>`).join('')}</datalist><button type="button" class="btn sec" onclick="const p=DB.processos.find(x=>x.numero===refPK(document.getElementById('ajP').value));if(p)adjEscolher(p.id);else alert('Não encontrei esse processo.')">Associar</button></div>
+ <h3>Ou abrir um processo novo</h3><p>Referência sugerida: <b>${esc(n)}</b> <span class="sub">(a seguir ao último PK que existe)</span></p>${falhou.length?`<div class="aviso">Não consegui ler ${esc(falhou.join(' nem '))}. Confirme se o ${esc(n)} está mesmo livre.</div>`:''}
+ <p class="sub">Abre a ficha já preenchida, para corrigir ou validar a referência. Ao guardar, são criadas as pastas e abre-se a tarefa do processo inicial, com a pasta da primeira entrega.</p><p><button type="button" class="btn" onclick="adjNovo()">Abrir ficha do ${esc(n)}</button></p>
+ ${lig?'':`<p class="sub"><a onclick="adjSem()">Marcar como adjudicada sem processo, por agora</a></p>`}`);}
+function adjSem(){const ph=state.phEd;ph.estado='Adjudicada';ph.adjudicadaEm=hoje();fecharModal();guardarPH();}
+function adjEscolher(pid){const ph=state.phEd,p=procPorId(pid);const b=DB.propostas.find(x=>x.processoId===p.id&&x.id!==ph.id&&x.estado==='Adjudicada'&&!x.complementar);
+ if(b&&b.id===ph.substitui){adjFechar(p,false);return;}
+ if(!b){if(confirm(`Associar ${ph.ref} ao processo ${p.numero} (${p.designacao||''}) e marcar como adjudicada?`))adjFechar(p,false);return;}
+ const v=totalComDesconto(ph),a=phsAdj(p).reduce((s,x)=>s+totalComDesconto(x),0),bv=totalComDesconto(b);
+ janelaAdj('Confirmar · '+p.numero,`<p>O ${esc(p.numero)} já tem adjudicada a proposta <b>${esc(b.ref)}</b> (${fmtE(bv)}). Como entra esta, de <b>${fmtE(v)}</b>?</p>
+ <div class="ass"><div><b>É um aditamento: soma</b><div class="sub">Honorários do processo: ${fmtE(a)} → <b>${fmtE(a+v)}</b>. As fases das duas ficam disponíveis.</div></div><button type="button" class="btn" onclick="adjFechar(procPorId('${p.id}'),true)">Somar</button></div>
+ <div class="ass"><div><b>Substitui a anterior</b><div class="sub">Honorários do processo: ${fmtE(a)} → <b>${fmtE(a-bv+v)}</b>. A ${esc(b.ref)} passa a "Substituída".${DB.notas.some(n=>n.propostaId===b.id&&n.estado!=='Anulada')?' <b class="neg">Atenção: já tem notas de honorários.</b>':''}</div></div><button type="button" class="btn sec" onclick="adjFechar(procPorId('${p.id}'),false)">Substituir</button></div>`);}
+function adjFechar(p,compl,novo){const ph=state.phEd;if(ph.processoId!==p.id){ph.processoId=p.id;const nova=refPH(ph.data,p,ph.rev||0);if(nova!==ph.ref&&confirm('Mudar a ref.ª da proposta de '+ph.ref+' para '+nova+'?\n\n(O documento já enviado ao cliente mantém a ref.ª antiga; escolha "Cancelar" para a manter.)'))ph.ref=nova;}
+ if(!novo&&morto(p)&&confirm(p.numero+' está no Arquivo Morto. Voltar a pô-lo no Arquivo Ativo?')){p.estado=p.estadoAntes&&!morto({estado:p.estadoAntes})?p.estadoAntes:'Em curso';delete p.encerradoEm;delete p.estadoAntes;}
+ if(!novo&&inat(p)&&confirm(p.numero+' está desativado, fora das listas e das contas. Ativar? Os valores dele voltam a contar.'))marcar(p,false);
+ ph.estado='Adjudicada';ph.adjudicadaEm=hoje();if(compl)ph.complementar=true;else{delete ph.complementar;DB.propostas.filter(x=>x.processoId===p.id&&x.id!==ph.id&&x.estado==='Adjudicada'&&!x.complementar).forEach(x=>{x.estado='Substituída';x.substituidaPor=ph.id;});}
+ if(ph.substitui){const a=phPorId(ph.substitui);if(a&&a.estado!=='Substituída'){a.estado='Substituída';a.substituidaPor=ph.id;}}
+ if(p.estado==='Em proposta')p.estado='Em curso';if(!p.clienteId&&ph.clienteId)p.clienteId=ph.clienteId;if(!p.abertura)p.abertura={em:hoje(),phId:ph.id};
+ guardarPH(true);state.view='processo';state.procId=p.id;state.procTab='resumo';state.phEd=null;fecharModal();render();window.scrollTo(0,0);
+ aviso('Proposta adjudicada no '+esc(p.numero)+'. Honorários do processo: <b>'+fmtE(resumoProc(p).honorarios)+'</b> · <a onclick="state.procTab=\'honorarios\';render()">ver as fases</a>');}
+function adjNovo(){const ph=state.phEd,m=/sit[oa] n[ao] ([^.;«»]{8,120})/i.exec(ph.intro||'');
+ formProcesso(null,{designacao:ph.titulo,clienteId:ph.clienteId,estado:'Em curso',local:m?m[1].trim():''},p=>{adjFechar(p,false,true);setTimeout(()=>novaTarefa(p.id,{tipo:'Processo inicial',titulo:p.tipoProc||'Processo inicial',ambito:'proposta'}),80);},{semPergunta:true});}
+/* cartão no Resumo do processo: o que já está feito na abertura e o que falta */
+function cartaoAbertura(p){if(!p.abertura||p.abertura.ok||morto(p))return'';const e=entPorId(p.clienteId),falta=e?[['nif','NIF'],['morada1','morada'],['email','e-mail']].filter(([k])=>!e[k]).map(k=>k[1]):[];const ts=DB.tarefas.filter(t=>t.processoId===p.id);
+ const L=[[!!p.pasta,'Pastas do processo',p.pasta?esc(p.pasta.replace(/\//g,' › ')):'Ainda sem pasta criada.'+(p.pastaErro?' '+esc(p.pastaErro):''),`criarPastaProcesso(procPorId('${p.id}')).then(()=>{persistir();render();})`,'Criar pastas'],
+  [ts.length>0,'Tarefa do processo inicial',ts.length?esc(ts.map(t=>t.titulo).join(', ')):'Por abrir. Cria também a pasta da entrega e aceita um prazo.',`novaTarefa('${p.id}',{tipo:'Processo inicial',titulo:procPorId('${p.id}').tipoProc||'Processo inicial',ambito:'proposta'})`,'Abrir tarefa'],
+  [!!e&&!falta.length,'Ficha do cliente',e?(falta.length?'Falta: '+falta.join(', '):esc(e.nome)):'Processo sem cliente.',e?`formEntidade('${e.id}')`:`formProcesso('${p.id}')`,'Completar'],
+  [!!(p.local&&p.tipoProc),'Local e tipo de procedimento',[p.local,p.tipoProc].filter(Boolean).map(esc).join(' · ')||'Por preencher.',`formProcesso('${p.id}')`,'Preencher']];
+ if(L.every(x=>x[0]))return'';
+ return`<div class="card"><div class="card-h"><h2>Abertura do processo</h2><a class="sub" onclick="procPorId('${p.id}').abertura.ok=true;persistir();render()">não mostrar mais</a></div>${L.map(([ok,t,s,a,b])=>`<div class="ass"><div><b>${ok?'✓':'○'} ${t}</b><div class="sub">${s}</div></div>${ok?'':`<button class="btn sec" onclick="${esc(a)}">${b}</button>`}</div>`).join('')}
+ <p class="sub">A aplicação não escreve no seu calendário nem no To Do: numa tarefa com prazo, use “Lembrete na agenda” e abra o ficheiro que ela cria.</p></div>`;}
+
 /* =====================================================================
    Contas correntes de clientes (pedido do Ricardo a 30/12/2026, 22h28).
    Este ficheiro é IGUAL na Gestão de Obras e na PROCESSO K: mudar sempre nos dois.
@@ -3085,56 +3135,6 @@ const CCL={un:'processo',uns:'processos',semUn:'Sem processo indicado',
  ligar(ids,u){for(const d of DB.emitidos)if(ids.has(d.id))d.processoId=u;},
  topo:()=>`<button class="btn" onclick="formNH()">+ Nota de Honorários</button>`,
  imprimir:(h,t)=>mostrarImpressao(`<div class="pagina">${h}</div>`,t,false)};
-
-/* =========================================================
-   Proposta adjudicada: associar a um processo que já existe ou abrir um novo (v1.31, pedido do Ricardo de 30/12/2026)
-   - A aplicação sugere e explica porquê; é ele que confirma o processo ou a referência nova.
-   - ph.complementar=true: aditamento à proposta base do processo; os honorários do processo somam as duas, discriminadas.
-   - p.abertura={em,phId}: mostra no Resumo o que falta na abertura (pasta, tarefa, ficha do cliente) até ficar completa ou ser dispensada.
-   ========================================================= */
-const phsAdj=p=>{const b=phAdjudicada(p);return b?[b,...DB.propostas.filter(x=>x!==b&&x.processoId===p.id&&x.estado==='Adjudicada'&&x.complementar)]:[];};
-const fichaPH=ph=>({ref:(procPorId(ph.processoId)||{}).numero||(String(ph.ref||'').match(/PK\d+/i)||[''])[0],nif:(entPorId(ph.clienteId)||{}).nif,nome:(ph.cli&&ph.cli.nome)||nomeEnt(ph.clienteId),texto:[ph.titulo,...(ph.assunto||[])].join(' '),morada:/«morada/.test(ph.intro||'')?'':ph.intro,valor:0});
-const fichaProc=p=>({ref:p.numero,nif:(entPorId(p.clienteId)||{}).nif,nome:nomeEnt(p.clienteId)||p.clienteNome,texto:p.designacao,morada:p.local,valor:0});
-function janelaAdj(titulo,html){fecharModal();document.body.insertAdjacentHTML('beforeend',`<div class="ov" id="ov"><div class="modal" style="width:760px"><h2>${esc(titulo)}</h2><div id="assC">${html}</div><div class="mbtns"><span style="flex:1"></span><button type="button" class="btn sec" id="mCancel" onclick="fecharModal()">Fechar</button></div></div></div>`);}
-async function adjudicarPH(){const ph=state.phEd;if(!ph)return;const F=faltasPH(ph).filter(x=>!/^texto/.test(x));if(!guardarPH(true))return;
- /* ler agora o que existe, para a referência sugerida não repetir uma pasta ou uma ref.ª usada na MODIFICA */
- const [ps,md]=await Promise.all([lerPastasProcessos(),lerModifica(false)]);const falhou=[ps?'':'a pasta PROCESSOS',md?'':'os dados da MODIFICA'].filter(Boolean);
- const f=fichaPH(ph),lig=procPorId(ph.processoId);let S=ASSOC.ordenar(f,DB.processos.filter(p=>p!==lig),fichaProc,20).slice(0,6);if(lig)S.unshift({x:lig,p:100,r:['já é o processo desta proposta']});
- const ab=S.filter(k=>!morto(k.x)&&!inat(k.x)).length,n=proximoPK();
- const linha=k=>`<div class="ass"><div><b>${esc(k.x.numero)} · ${esc(k.x.designacao||'')}</b><div class="sub">${esc(nomeEnt(k.x.clienteId)||k.x.clienteNome||'sem cliente')} · ${esc(k.x.estado||'')}${morto(k.x)?' · Arquivo Morto':''}${inat(k.x)?' · desativado':''}<br>${ASSOC.certeza(k.p)}: ${esc(k.r.join(', '))}</div></div><button type="button" class="btn" onclick="adjEscolher('${k.x.id}')">Associar</button></div>`;
- janelaAdj('Adjudicada · '+ph.ref,`<p>${esc(ph.titulo||'')} · ${esc(f.nome||'')} · <b>${fmtE(totalComDesconto(ph))}</b> sem IVA</p>${F.length?`<div class="aviso"><b>Ainda falta na proposta:</b> ${F.map(esc).join(', ')}. Pode adjudicar na mesma e completar depois.</div>`:''}
- <h3>${S.length?'Processos que já existem e podem ser este':'Associar a um processo que já existe'}</h3><p class="sub">Verifiquei ${DB.processos.length} processos: ${S.length?S.length+' parecido(s), '+ab+' em curso.':'nenhum parece ser o desta proposta.'}</p>${S.map(linha).join('')}
- <div class="ass-q"><input id="ajP" list="ajPL" placeholder="outro processo: escreva PKXXX"><datalist id="ajPL">${DB.processos.map(p=>`<option value="${esc(p.numero)}">${esc(p.designacao||'')}</option>`).join('')}</datalist><button type="button" class="btn sec" onclick="const p=DB.processos.find(x=>x.numero===refPK(document.getElementById('ajP').value));if(p)adjEscolher(p.id);else alert('Não encontrei esse processo.')">Associar</button></div>
- <h3>Ou abrir um processo novo</h3><p>Referência sugerida: <b>${esc(n)}</b> <span class="sub">(a seguir ao último PK que existe)</span></p>${falhou.length?`<div class="aviso">Não consegui ler ${esc(falhou.join(' nem '))}. Confirme se o ${esc(n)} está mesmo livre.</div>`:''}
- <p class="sub">Abre a ficha já preenchida, para corrigir ou validar a referência. Ao guardar, são criadas as pastas e abre-se a tarefa do processo inicial, com a pasta da primeira entrega.</p><p><button type="button" class="btn" onclick="adjNovo()">Abrir ficha do ${esc(n)}</button></p>
- ${lig?'':`<p class="sub"><a onclick="adjSem()">Marcar como adjudicada sem processo, por agora</a></p>`}`);}
-function adjSem(){const ph=state.phEd;ph.estado='Adjudicada';ph.adjudicadaEm=hoje();fecharModal();guardarPH();}
-function adjEscolher(pid){const ph=state.phEd,p=procPorId(pid);const b=DB.propostas.find(x=>x.processoId===p.id&&x.id!==ph.id&&x.estado==='Adjudicada'&&!x.complementar);
- if(b&&b.id===ph.substitui){adjFechar(p,false);return;}
- if(!b){if(confirm(`Associar ${ph.ref} ao processo ${p.numero} (${p.designacao||''}) e marcar como adjudicada?`))adjFechar(p,false);return;}
- const v=totalComDesconto(ph),a=phsAdj(p).reduce((s,x)=>s+totalComDesconto(x),0),bv=totalComDesconto(b);
- janelaAdj('Confirmar · '+p.numero,`<p>O ${esc(p.numero)} já tem adjudicada a proposta <b>${esc(b.ref)}</b> (${fmtE(bv)}). Como entra esta, de <b>${fmtE(v)}</b>?</p>
- <div class="ass"><div><b>É um aditamento: soma</b><div class="sub">Honorários do processo: ${fmtE(a)} → <b>${fmtE(a+v)}</b>. As fases das duas ficam disponíveis.</div></div><button type="button" class="btn" onclick="adjFechar(procPorId('${p.id}'),true)">Somar</button></div>
- <div class="ass"><div><b>Substitui a anterior</b><div class="sub">Honorários do processo: ${fmtE(a)} → <b>${fmtE(a-bv+v)}</b>. A ${esc(b.ref)} passa a "Substituída".${DB.notas.some(n=>n.propostaId===b.id&&n.estado!=='Anulada')?' <b class="neg">Atenção: já tem notas de honorários.</b>':''}</div></div><button type="button" class="btn sec" onclick="adjFechar(procPorId('${p.id}'),false)">Substituir</button></div>`);}
-function adjFechar(p,compl,novo){const ph=state.phEd;if(ph.processoId!==p.id){ph.processoId=p.id;const nova=refPH(ph.data,p,ph.rev||0);if(nova!==ph.ref&&confirm('Mudar a ref.ª da proposta de '+ph.ref+' para '+nova+'?\n\n(O documento já enviado ao cliente mantém a ref.ª antiga; escolha "Cancelar" para a manter.)'))ph.ref=nova;}
- if(!novo&&morto(p)&&confirm(p.numero+' está no Arquivo Morto. Voltar a pô-lo no Arquivo Ativo?')){p.estado=p.estadoAntes&&!morto({estado:p.estadoAntes})?p.estadoAntes:'Em curso';delete p.encerradoEm;delete p.estadoAntes;}
- if(!novo&&inat(p)&&confirm(p.numero+' está desativado, fora das listas e das contas. Ativar? Os valores dele voltam a contar.'))marcar(p,false);
- ph.estado='Adjudicada';ph.adjudicadaEm=hoje();if(compl)ph.complementar=true;else{delete ph.complementar;DB.propostas.filter(x=>x.processoId===p.id&&x.id!==ph.id&&x.estado==='Adjudicada'&&!x.complementar).forEach(x=>{x.estado='Substituída';x.substituidaPor=ph.id;});}
- if(ph.substitui){const a=phPorId(ph.substitui);if(a&&a.estado!=='Substituída'){a.estado='Substituída';a.substituidaPor=ph.id;}}
- if(p.estado==='Em proposta')p.estado='Em curso';if(!p.clienteId&&ph.clienteId)p.clienteId=ph.clienteId;if(!p.abertura)p.abertura={em:hoje(),phId:ph.id};
- guardarPH(true);state.view='processo';state.procId=p.id;state.procTab='resumo';state.phEd=null;fecharModal();render();window.scrollTo(0,0);
- aviso('Proposta adjudicada no '+esc(p.numero)+'. Honorários do processo: <b>'+fmtE(resumoProc(p).honorarios)+'</b> · <a onclick="state.procTab=\'honorarios\';render()">ver as fases</a>');}
-function adjNovo(){const ph=state.phEd,m=/sit[oa] n[ao] ([^.;«»]{8,120})/i.exec(ph.intro||'');
- formProcesso(null,{designacao:ph.titulo,clienteId:ph.clienteId,estado:'Em curso',local:m?m[1].trim():''},p=>{adjFechar(p,false,true);setTimeout(()=>novaTarefa(p.id,{tipo:'Processo inicial',titulo:p.tipoProc||'Processo inicial',ambito:'proposta'}),80);},{semPergunta:true});}
-/* cartão no Resumo do processo: o que já está feito na abertura e o que falta */
-function cartaoAbertura(p){if(!p.abertura||p.abertura.ok||morto(p))return'';const e=entPorId(p.clienteId),falta=e?[['nif','NIF'],['morada1','morada'],['email','e-mail']].filter(([k])=>!e[k]).map(k=>k[1]):[];const ts=DB.tarefas.filter(t=>t.processoId===p.id);
- const L=[[!!p.pasta,'Pastas do processo',p.pasta?esc(p.pasta.replace(/\//g,' › ')):'Ainda sem pasta criada.'+(p.pastaErro?' '+esc(p.pastaErro):''),`criarPastaProcesso(procPorId('${p.id}')).then(()=>{persistir();render();})`,'Criar pastas'],
-  [ts.length>0,'Tarefa do processo inicial',ts.length?esc(ts.map(t=>t.titulo).join(', ')):'Por abrir. Cria também a pasta da entrega e aceita um prazo.',`novaTarefa('${p.id}',{tipo:'Processo inicial',titulo:procPorId('${p.id}').tipoProc||'Processo inicial',ambito:'proposta'})`,'Abrir tarefa'],
-  [!!e&&!falta.length,'Ficha do cliente',e?(falta.length?'Falta: '+falta.join(', '):esc(e.nome)):'Processo sem cliente.',e?`formEntidade('${e.id}')`:`formProcesso('${p.id}')`,'Completar'],
-  [!!(p.local&&p.tipoProc),'Local e tipo de procedimento',[p.local,p.tipoProc].filter(Boolean).map(esc).join(' · ')||'Por preencher.',`formProcesso('${p.id}')`,'Preencher']];
- if(L.every(x=>x[0]))return'';
- return`<div class="card"><div class="card-h"><h2>Abertura do processo</h2><a class="sub" onclick="procPorId('${p.id}').abertura.ok=true;persistir();render()">não mostrar mais</a></div>${L.map(([ok,t,s,a,b])=>`<div class="ass"><div><b>${ok?'✓':'○'} ${t}</b><div class="sub">${s}</div></div>${ok?'':`<button class="btn sec" onclick="${esc(a)}">${b}</button>`}</div>`).join('')}
- <p class="sub">A aplicação não escreve no seu calendário nem no To Do: numa tarefa com prazo, use “Lembrete na agenda” e abra o ficheiro que ela cria.</p></div>`;}
 
 /* =========================================================
    Leitor de QR Code e código de barras — MÓDULO COMUM às 4 aplicações.
